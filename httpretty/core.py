@@ -520,6 +520,7 @@ class fakesock(object):
         debuglevel = 0
         _sent_data = []
         is_secure = False
+        _tls_wrapped = False
         def __init__(
             self,
             family=socket.AF_INET,
@@ -818,6 +819,7 @@ class fakesock(object):
                 port=self._port,
                 path=s.path,
                 query=s.query,
+                scheme='https' if self._tls_wrapped else 'http',
                 last_request=request
             )
 
@@ -875,7 +877,12 @@ class fakesock(object):
 
         def __getattr__(self, name):
             if name in ('getsockopt', 'selected_alpn_protocol') and not self.truesock:
-                self.truesock = self.create_socket()
+                if httpretty.allow_net_connect:
+                    self.truesock = self.create_socket()
+                elif name == 'selected_alpn_protocol':
+                    return lambda *a, **kw: None
+                else:
+                    raise UnmockedError('Failed to socket.{} because because a real socket does not exist'.format(name))
             elif httpretty.allow_net_connect and not self.truesock:
                 # can't call self.connect_truesock() here because we
                 # don't know if user wants to execute server of client
@@ -897,6 +904,7 @@ class fakesock(object):
 
 def with_socket_is_secure(sock, kw):
     sock.is_secure = True
+    sock._tls_wrapped = True
     sock.kwargs = kw
     for k, v in kw.items():
         setattr(sock, k, v)
@@ -1203,7 +1211,7 @@ class URIInfo(BaseClass):
         self.port = port or 80
         self.path = path or ''
         if query:
-            query_items = sorted(parse_qs(query).items())
+            query_items = sorted(parse_qs(query, keep_blank_values=True).items())
             self.query = urlencode(
                 encode_obj(query_items),
                 doseq=True,
@@ -1235,11 +1243,13 @@ class URIInfo(BaseClass):
 
     def __eq__(self, other):
         self_tuple = (
+            self.scheme,
             self.port,
             decode_utf8(self.hostname.lower()),
             url_fix(decode_utf8(self.path)),
         )
         other_tuple = (
+            other.scheme,
             other.port,
             decode_utf8(other.hostname.lower()),
             url_fix(decode_utf8(other.path)),
@@ -1443,7 +1453,7 @@ class httpretty(HttpBaseClass):
                     if re.match(hostname_pattern, pattern):
                         return matcher
 
-            elif matcher.info.hostname == hostname:
+            elif matcher.info.hostname.lower() == hostname.lower():
                 return matcher
         return None
 
@@ -1477,7 +1487,7 @@ class httpretty(HttpBaseClass):
                     if re.match(hostname_pattern, pattern):
                         return matcher
 
-            elif matcher.info.hostname == hostname \
+            elif matcher.info.hostname.lower() == hostname.lower() \
                     and matcher.info.port == port:
                 return matcher
 
