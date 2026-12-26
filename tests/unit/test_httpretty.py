@@ -428,3 +428,25 @@ def test_httpretty_should_allow_registering_regex_hostnames_ssl():
     )
 
     assert HTTPretty.match_https_hostname('www.foo.com')
+
+
+def test_record_and_playback_binary_body():
+    from tempfile import TemporaryDirectory
+    from os.path import join
+
+    data = b'\xff\xd8\xff\x00'
+    uri = 'http://example.com/image'
+    request = MagicMock(method='POST', headers={}, body=data, querystring={})
+    response = MagicMock(status=200, headers={}, data=data)
+
+    with TemporaryDirectory() as directory, patch.object(HTTPretty, 'register_uri') as register:
+        filename = join(directory, 'image.json')
+        with patch('urllib3.PoolManager.request', return_value=response):
+            with HTTPretty.record(filename):
+                register.call_args[1]['body'](request, uri, {})
+
+        with open(filename) as recording:
+            assert json.load(recording)[0]['request']['body'] == {'base64': '/9j/AA=='}
+
+        with HTTPretty.playback(filename):
+            assert register.call_args[1]['body'] == data
