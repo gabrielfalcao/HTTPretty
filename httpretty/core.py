@@ -24,6 +24,7 @@
 
 import io
 import time
+import base64
 import codecs
 import contextlib
 import functools
@@ -1520,6 +1521,12 @@ class httpretty(HttpBaseClass):
         cls.enable(allow_net_connect, verbose=verbose)
         calls = []
 
+        def record_body(body):
+            try:
+                return decode_utf8(body)
+            except UnicodeDecodeError:
+                return {'base64': base64.b64encode(body).decode('ascii')}
+
         def record_request(request, uri, headers):
             cls.disable()
 
@@ -1532,12 +1539,12 @@ class httpretty(HttpBaseClass):
                     'uri': uri,
                     'method': request.method,
                     'headers': dict(request.headers),
-                    'body': decode_utf8(request.body),
+                    'body': record_body(request.body),
                     'querystring': request.querystring
                 },
                 'response': {
                     'status': response.status,
-                    'body': decode_utf8(response.data),
+                    'body': record_body(response.data),
                     # urllib3 1.10 had a bug if you just did:
                     # dict(response.headers)
                     # which would cause all the values to become lists
@@ -1584,6 +1591,8 @@ class httpretty(HttpBaseClass):
             uri = item['request']['uri']
             method = item['request']['method']
             body = item['response']['body']
+            if isinstance(body, dict) and 'base64' in body:
+                body = base64.b64decode(body['base64'])
             headers = item['response']['headers']
             cls.register_uri(method, uri, body=body, forcing_headers=headers)
 
